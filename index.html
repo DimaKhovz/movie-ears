@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Movie Ears</title>
+<style>
+:root{--bg:#0b0b0f;--panel:#15151c;--line:#24242e;--text:#e9e9ef;--muted:#8a8a99;--acc:#ffb547;--acc2:#5cc8ff;--ru:#9fe3a8;--err:#ff6b6b}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:16px;margin:0;flex:1;letter-spacing:.3px}
+.dot{width:10px;height:10px;border-radius:50%;background:#444;flex:none}
+.dot.on{background:#3ddc84;box-shadow:0 0 8px #3ddc84}
+.dot.wait{background:var(--acc)}
+.dot.bad{background:var(--err)}
+#meter{width:46px;height:6px;background:#222;border-radius:3px;overflow:hidden}
+#meter i{display:block;height:100%;width:0;background:var(--acc2);transition:width .1s}
+button{font:inherit;color:var(--text);background:#22222c;border:1px solid #33333f;border-radius:10px;padding:9px 12px;cursor:pointer}
+button:active{transform:scale(.97)}
+button.primary{background:var(--acc);color:#1a1205;border-color:var(--acc);font-weight:600}
+button.ghost{background:transparent;border-color:transparent;padding:6px 8px}
+#status{font-size:12px;color:var(--muted);padding:4px 12px;min-height:20px;border-bottom:1px solid var(--line)}
+#status.err{color:var(--err)}
+#feed{flex:1;overflow-y:auto;padding:10px 12px 20px;-webkit-overflow-scrolling:touch}
+.ln{padding:7px 0;border-bottom:1px solid #1a1a22}
+.ln .t{font-size:11px;color:var(--muted);margin-right:6px;font-variant-numeric:tabular-nums}
+.ln .en{font-size:18px}
+.ln .en span.w{border-radius:4px;padding:0 1px}
+.ln .en span.w:active,.ln .en span.w.sel{background:#3a3020;color:var(--acc)}
+.ln .ru{color:var(--ru);font-size:15px;margin-top:2px}
+.ln .ru.pending{color:var(--muted);font-style:italic}
+.ln.sel{background:#16161f}
+#interim{color:var(--muted);font-size:18px;padding:7px 0;font-style:italic}
+#empty{color:var(--muted);text-align:center;margin-top:30px;padding:0 20px}
+#toBottom{position:fixed;right:14px;bottom:150px;display:none;border-radius:20px;background:var(--acc2);color:#00202e;border:0;font-weight:600}
+.bar{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.bar button{flex:1;min-width:0;font-size:14px;padding:10px 6px}
+.ask{display:flex;gap:6px;padding:0 10px 10px;padding-bottom:max(10px,env(safe-area-inset-bottom));background:var(--panel)}
+.ask input{flex:1;min-width:0;font:inherit;font-size:16px;color:var(--text);background:#0f0f15;border:1px solid #33333f;border-radius:10px;padding:9px 10px}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;z-index:20}
+.sheet.open{display:flex}
+.sheet .box{width:100%;max-height:78dvh;overflow-y:auto;background:var(--panel);border-radius:16px 16px 0 0;padding:14px 14px max(16px,env(safe-area-inset-bottom));border-top:1px solid #333}
+.sheet h2{font-size:15px;margin:0 0 8px;color:var(--acc)}
+.sheet .q{color:var(--muted);font-size:13px;margin-bottom:8px}
+.sheet .ans{white-space:pre-wrap;font-size:16px}
+.sheet .row{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.sheet .row button{flex:1}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+.sheet input[type=text],.sheet input[type=password],.sheet select{width:100%;font:inherit;font-size:16px;color:var(--text);background:#0f0f15;border:1px solid #33333f;border-radius:10px;padding:9px 10px}
+.chk{display:flex;align-items:center;gap:8px;margin:10px 0;color:var(--text);font-size:15px}
+.chk input{width:20px;height:20px}
+.hint{font-size:12px;color:var(--muted);margin-top:4px}
+#dim{position:fixed;inset:0;background:#000;z-index:30;display:none;color:#222;font-size:12px;align-items:flex-end;justify-content:center;padding-bottom:30px}
+#dim.open{display:flex}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #555;border-top-color:var(--acc);border-radius:50%;animation:s 0.8s linear infinite;vertical-align:-2px}
+@keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>Movie Ears</h1>
+  <div id="meter"><i></i></div>
+  <button class="ghost" id="btnDim" title="Тёмный экран">🌙</button>
+  <button class="ghost" id="btnSettings" title="Настройки">⚙️</button>
+</header>
+<div id="status">Нажми «Старт», чтобы начать слушать.</div>
+<div id="feed">
+  <div id="empty">Здесь появятся английские субтитры.<br>Нажми на слово — объясню его. Нажми на время у строки — переведу строку.</div>
+  <div id="lines"></div>
+  <div id="interim"></div>
+</div>
+<button id="toBottom">↓ вниз</button>
+<div class="bar">
+  <button class="primary" id="btnStart">▶ Старт</button>
+  <button id="btnWhat">❓ Что сказали?</button>
+  <button id="btnRu">RU: выкл</button>
+</div>
+<div class="ask">
+  <input id="askInput" type="text" placeholder="Спросить про фильм / фразу…" enterkeyhint="send">
+  <button id="btnAsk">➤</button>
+</div>
+
+<div class="sheet" id="ansSheet"><div class="box">
+  <h2 id="ansTitle"></h2>
+  <div class="q" id="ansQ"></div>
+  <div class="ans" id="ansBody"></div>
+  <div class="row" id="ansRow"></div>
+  <div class="row"><button id="ansClose">Закрыть</button></div>
+</div></div>
+
+<div class="sheet" id="setSheet"><div class="box">
+  <h2>Настройки</h2>
+  <label>Ключ Gemini API</label>
+  <input type="password" id="kGem" autocomplete="off" placeholder="AIza…">
+  <label>Ключ OpenAI API</label>
+  <input type="password" id="kOai" autocomplete="off" placeholder="sk-…">
+  <div class="hint">Ключи хранятся только в этом браузере (localStorage) и уходят напрямую в Google / OpenAI.</div>
+
+  <label>Распознавание речи (субтитры)</label>
+  <select id="sEngine">
+    <option value="gemini">Gemini Live — потоково, быстро (gemini-3.5-transcribe-live)</option>
+    <option value="openai">OpenAI — кусками по N сек (gpt-transcribe)</option>
+  </select>
+  <label>Модель распознавания</label>
+  <input type="text" id="sAsrModel">
+  <div class="hint">Gemini: gemini-3.5-transcribe-live · OpenAI: gpt-transcribe</div>
+  <label>Длина куска для OpenAI, сек</label>
+  <input type="text" id="sChunk" inputmode="numeric">
+
+  <label>Помощник (перевод и объяснения)</label>
+  <select id="sHelper">
+    <option value="gemini">Gemini</option>
+    <option value="openai">OpenAI</option>
+  </select>
+  <label>Модель помощника Gemini</label>
+  <input type="text" id="sGemModel">
+  <div class="hint">Дёшево: gemini-3.5-flash-lite · умнее: gemini-4-hydrogen</div>
+  <label>Модель помощника OpenAI</label>
+  <input type="text" id="sOaiModel">
+  <div class="hint">Дёшево: gpt-6-luna · умнее: gpt-6.2-sol</div>
+
+  <div class="chk"><input type="checkbox" id="sNoise"><span>Шумоподавление микрофона (для шумного двора)</span></div>
+  <div class="chk"><input type="checkbox" id="sWake" checked><span>Не гасить экран</span></div>
+
+  <div class="row">
+    <button id="btnExport">Скачать субтитры .txt</button>
+    <button id="btnClear">Очистить</button>
+  </div>
+  <div class="row"><button class="primary" id="setSave">Сохранить</button></div>
+</div></div>
+
+<div id="dim">коснись, чтобы вернуться</div>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const LS={get(k,d){try{const v=localStorage.getItem('me_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('me_'+k,JSON.stringify(v))}catch(e){}}};
+
+const cfg=Object.assign({
+  gemKey:'',oaiKey:'',engine:'gemini',asrGem:'gemini-3.5-transcribe-live',asrOai:'gpt-transcribe',chunk:6,
+  helper:'gemini',gemModel:'gemini-3.5-flash-lite',oaiModel:'gpt-6-luna',noise:false,wake:true,ru:false
+},LS.get('cfg',{}));
+const saveCfg=()=>LS.set('cfg',cfg);
+
+// ---------- state ----------
+let lines=LS.get('lines',[]); // {t, en, ru}
+let running=false,t0=0,stream=null,actx=null,node=null,src=null,ws=null,wsTimer=null,rec=null;
+let pendingText='',lastFinalAt=0,flushTimer=null,segPeak=0;
+const saveLines=()=>LS.set('lines',lines.slice(-1500));
+
+// ---------- UI helpers ----------
+function status(msg,err){const s=$('status');s.textContent=msg;s.className=err?'err':''}
+function dot(c){$('dot').className='dot '+(c||'')}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+const feed=$('feed');
+let stick=true;
+feed.addEventListener('scroll',()=>{stick=feed.scrollHeight-feed.scrollTop-feed.clientHeight<60;$('toBottom').style.display=stick?'none':'block'});
+$('toBottom').onclick=()=>{feed.scrollTop=feed.scrollHeight;stick=true};
+const scrollDown=()=>{if(stick)feed.scrollTop=feed.scrollHeight};
+
+function lineEl(l,i){
+  const d=document.createElement('div');d.className='ln';d.dataset.i=i;
+  const words=l.en.split(/(\s+)/).map(w=>/\S/.test(w)?'<span class="w">'+esc(w)+'</span>':w).join('');
+  d.innerHTML='<div class="en"><span class="t">'+fmt(l.t)+'</span>'+words+'</div>'+
+    (l.ru?'<div class="ru">'+esc(l.ru)+'</div>':(cfg.ru&&l.ruPending?'<div class="ru pending">перевожу…</div>':''));
+  return d;
+}
+function renderAll(){
+  const box=$('lines');box.innerHTML='';
+  lines.forEach((l,i)=>box.appendChild(lineEl(l,i)));
+  $('empty').style.display=lines.length?'none':'block';
+  scrollDown();
+}
+function renderLine(i){
+  const old=$('lines').querySelector('.ln[data-i="'+i+'"]');
+  const n=lineEl(lines[i],i);
+  if(old)old.replaceWith(n);else $('lines').appendChild(n);
+  $('empty').style.display='none';scrollDown();
+}
+
+// ---------- adding transcript ----------
+function addFinal(text){
+  text=(text||'').replace(/\s+/g,' ').trim();
+  if(!text)return;
+  pendingText=(pendingText?pendingText+' ':'')+text;
+  lastFinalAt=Date.now();
+  // cut complete sentences
+  let m;
+  while((m=pendingText.match(/^(.{12,}?[.!?…]["')\]]?)\s+(.*)$/))){commitLine(m[1]);pendingText=m[2]}
+  if(pendingText.length>160){commitLine(pendingText);pendingText=''}
+  $('interim').textContent=pendingText;
+  clearTimeout(flushTimer);
+  flushTimer=setTimeout(()=>{if(pendingText){commitLine(pendingText);pendingText='';$('interim').textContent=''}},2500);
+  scrollDown();
+}
+function commitLine(text){
+  const l={t:(Date.now()-t0)/1000+(LS.get('offset',0)),en:text.trim()};
+  if(!l.en)return;
+  lines.push(l);const i=lines.length-1;
+  if(cfg.ru){l.ruPending=true;translateLine(i)}
+  renderLine(i);saveLines();
+}
+function setInterim(text){$('interim').textContent=(pendingText?pendingText+' ':'')+(text||'');scrollDown()}
+
+// ---------- LLM helper ----------
+const SYS='Ты помощник для русскоязычного зрителя, который смотрит фильм на английском (уровень английского — средний, хочет практиковаться). Субтитры получены автоматическим распознаванием речи из динамиков кинотеатра под открытым небом, поэтому в них бывают ошибки — если слово явно распознано неверно, догадайся, что имелось в виду, и скажи об этом. Отвечай по-русски, кратко и по делу, без markdown-заголовков.';
+
+async function llm(prompt){
+  if(cfg.helper==='openai')return oaiText(prompt);
+  return gemText(prompt);
+}
+function pickText(o){
+  if(!o)return '';
+  if(typeof o.output_text==='string')return o.output_text;
+  if(o.candidates){return o.candidates.map(c=>(c.content&&c.content.parts||[]).map(p=>p.thought?'':(p.text||'')).join('')).join('\n')}
+  const arr=o.outputs||o.output;
+  if(Array.isArray(arr)){
+    const out=[];
+    for(const it of arr){
+      if(it.type==='thought'||it.type==='reasoning')continue;
+      if(typeof it.text==='string')out.push(it.text);
+      if(Array.isArray(it.content))for(const c of it.content){if(typeof c.text==='string')out.push(c.text)}
+    }
+    if(out.length)return out.join('\n');
+  }
+  return '';
+}
+async function gemText(prompt){
+  if(!cfg.gemKey)throw new Error('Нет ключа Gemini (⚙️)');
+  const full=SYS+'\n\n'+prompt;
+  // 1) Interactions API (current docs)
+  try{
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/interactions',{method:'POST',
+      headers:{'x-goog-api-key':cfg.gemKey,'Content-Type':'application/json','Api-Revision':'2026-05-20'},
+      body:JSON.stringify({model:cfg.gemModel,input:[{type:'text',text:full}]})});
+    if(r.ok){const t=pickText(await r.json());if(t)return t.trim()}
+    else if(r.status===400||r.status===401||r.status===403){const e=await r.text();if(/API key|PERMISSION|api_key/i.test(e))throw new Error('Gemini: '+e.slice(0,200))}
+  }catch(e){if(/Gemini:/.test(e.message))throw e}
+  // 2) Fallback: generateContent
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(cfg.gemModel)+':generateContent',{method:'POST',
+    headers:{'x-goog-api-key':cfg.gemKey,'Content-Type':'application/json'},
+    body:JSON.stringify({contents:[{role:'user',parts:[{text:full}]}]})});
+  if(!r.ok)throw new Error('Gemini '+r.status+': '+(await r.text()).slice(0,200));
+  return pickText(await r.json()).trim();
+}
+async function oaiText(prompt){
+  if(!cfg.oaiKey)throw new Error('Нет ключа OpenAI (⚙️)');
+  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',
+    headers:{'Authorization':'Bearer '+cfg.oaiKey,'Content-Type':'application/json'},
+    body:JSON.stringify({model:cfg.oaiModel,instructions:SYS,input:prompt})});
+  if(!r.ok)throw new Error('OpenAI '+r.status+': '+(await r.text()).slice(0,200));
+  return pickText(await r.json()).trim();
+}
+
+function ctxBefore(i,n){return lines.slice(Math.max(0,i-n),i).map(l=>l.en).join('\n')}
+async function translateLine(i){
+  const l=lines[i];if(!l)return;
+  try{
+    l.ru=await llm('Предыдущие реплики (для контекста):\n'+(ctxBefore(i,4)||'—')+'\n\nПереведи на естественный русский ТОЛЬКО эту реплику, верни только перевод, без пояснений:\n'+l.en);
+  }catch(e){l.ru='⚠ '+e.message}
+  l.ruPending=false;renderLine(i);saveLines();
+}
+
+// ---------- answer sheet ----------
+let ansToken=0;
+async function ask(title,q,prompt,extraBtns){
+  const tok=++ansToken;
+  $('ansTitle').textContent=title;$('ansQ').textContent=q||'';
+  $('ansBody').innerHTML='<span class="spin"></span>';
+  const row=$('ansRow');row.innerHTML='';
+  (extraBtns||[]).forEach(([lbl,fn])=>{const b=document.createElement('button');b.textContent=lbl;b.onclick=fn;row.appendChild(b)});
+  $('ansSheet').classList.add('open');
+  try{const t=await llm(prompt);if(tok===ansToken)$('ansBody').textContent=t||'(пустой ответ)'}
+  catch(e){if(tok===ansToken)$('ansBody').innerHTML='<span style="color:var(--err)">'+esc(e.message)+'</span>'}
+}
+$('ansClose').onclick=()=>{$('ansSheet').classList.remove('open');document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'))};
+$('ansSheet').onclick=e=>{if(e.target.id==='ansSheet')$('ansClose').onclick()};
+
+function explainWord(word,i){
+  const l=lines[i];
+  ask('«'+word+'»',l.en,
+    'Фраза из фильма: "'+l.en+'"\nКонтекст до неё:\n'+(ctxBefore(i,3)||'—')+'\n\nОбъясни слово/выражение "'+word+'" именно в этом контексте: значение здесь (по-русски), транскрипция, если это часть устойчивого выражения, фразового глагола, идиомы или сленга — назови всё выражение целиком. Потом одной строкой перевод всей фразы. Максимум 6 коротких строк.',
+    [['Перевод фразы',()=>translatePhrase(i)],['Разбор фразы',()=>breakdown(i)]]);
+}
+function translatePhrase(i){
+  const l=lines[i];
+  ask('Перевод',l.en,'Контекст:\n'+(ctxBefore(i,4)||'—')+'\n\nПереведи на естественный русский реплику: "'+l.en+'". Дай перевод, а если есть идиомы/сленг/игра слов — одной-двумя строками поясни.',
+    [['Разбор фразы',()=>breakdown(i)]]);
+}
+function breakdown(i){
+  const l=lines[i];
+  ask('Разбор фразы',l.en,'Контекст:\n'+(ctxBefore(i,4)||'—')+'\n\nРазбери реплику "'+l.en+'" для изучающего английский: перевод, ключевые слова и выражения с переводом, грамматика если что-то необычное, как это сказать по-другому. Коротко.');
+}
+
+$('lines').addEventListener('click',e=>{
+  const ln=e.target.closest('.ln');if(!ln)return;
+  const i=+ln.dataset.i;
+  document.querySelectorAll('.sel').forEach(x=>x.classList.remove('sel'));
+  ln.classList.add('sel');
+  if(e.target.classList.contains('w')){
+    e.target.classList.add('sel');
+    const word=e.target.textContent.replace(/^[^\w']+|[^\w']+$/g,'');
+    explainWord(word||e.target.textContent,i);
+  }else translatePhrase(i);
+});
+
+$('btnWhat').onclick=()=>{
+  const now=running?(Date.now()-t0)/1000+LS.get('offset',0):(lines.length?lines[lines.length-1].t:0);
+  let recent=lines.filter(l=>l.t>=now-45);
+  if(recent.length<3)recent=lines.slice(-5);
+  const txt=recent.map(l=>l.en).join('\n')+(pendingText?'\n'+pendingText:'');
+  if(!txt.trim()){status('Пока нечего объяснять — субтитров нет.',1);return}
+  ask('Что сейчас сказали',txt,'Последние реплики фильма (примерно 30–45 сек):\n'+txt+'\n\nЧуть раньше:\n'+lines.slice(Math.max(0,lines.length-recent.length-8),lines.length-recent.length).map(l=>l.en).join('\n')+'\n\nОбъясни, что сейчас было сказано: дай перевод последних реплик на русский и коротко поясни непонятные места (сленг, шутки, отсылки). Если по контексту понятно, кто что говорит или что происходит — скажи.');
+};
+function sendAsk(){
+  const q=$('askInput').value.trim();if(!q)return;
+  $('askInput').value='';$('askInput').blur();
+  const ctx=lines.slice(-60).map(l=>'['+fmt(l.t)+'] '+l.en).join('\n')+(pendingText?'\n'+pendingText:'');
+  ask('Ответ',q,'Субтитры фильма за последние минуты (с метками времени):\n'+(ctx||'—')+'\n\nВопрос зрителя: '+q);
+}
+$('btnAsk').onclick=sendAsk;
+$('askInput').addEventListener('keydown',e=>{if(e.key==='Enter')sendAsk()});
+
+$('btnRu').onclick=()=>{
+  cfg.ru=!cfg.ru;saveCfg();updRu();
+  if(cfg.ru){const from=Math.max(0,lines.length-3);for(let i=from;i<lines.length;i++)if(!lines[i].ru){lines[i].ruPending=true;translateLine(i)}renderAll()}
+};
+function updRu(){$('btnRu').textContent='RU: '+(cfg.ru?'вкл':'выкл');$('btnRu').style.borderColor=cfg.ru?'var(--ru)':''}
+
+// ---------- audio capture ----------
+const WORKLET=`class P extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',P);`;
+let onPcm=null,resPos=0,outBuf=[];
+async function startMic(){
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:!!cfg.noise,autoGainControl:true,channelCount:1}});
+  actx=new (window.AudioContext||window.webkitAudioContext)();
+  if(actx.state==='suspended')await actx.resume();
+  const url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
+  await actx.audioWorklet.addModule(url);
+  src=actx.createMediaStreamSource(stream);
+  node=new AudioWorkletNode(actx,'cap');
+  const mute=actx.createGain();mute.gain.value=0;
+  src.connect(node);node.connect(mute);mute.connect(actx.destination);
+  node.port.onmessage=e=>{
+    const f=e.data;let s=0;for(let k=0;k<f.length;k++)s+=f[k]*f[k];
+    const rms=Math.sqrt(s/f.length);segPeak=Math.max(segPeak,rms);
+    $('meter').firstChild.style.width=Math.min(100,rms*400)+'%';
+    if(onPcm)onPcm(f);
+  };
+}
+function stopMic(){
+  try{node&&node.disconnect();src&&src.disconnect()}catch(e){}
+  try{actx&&actx.close()}catch(e){}
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=actx=node=src=null;$('meter').firstChild.style.width='0';
+}
+// resample float32 at actx.sampleRate -> 16k PCM16, emits ~100ms chunks
+function makeResampler(target,emit){
+  resPos=0;outBuf=[];const chunk=target/10;
+  return f=>{
+    const ratio=actx.sampleRate/target;
+    while(resPos<f.length-1){const i=Math.floor(resPos),fr=resPos-i;const v=f[i]*(1-fr)+f[i+1]*fr;outBuf.push(Math.max(-1,Math.min(1,v)));resPos+=ratio}
+    resPos-=f.length;
+    if(resPos<0)resPos=0;
+    while(outBuf.length>=chunk){
+      const part=outBuf.splice(0,chunk);const b=new Int16Array(part.length);
+      for(let k=0;k<part.length;k++)b[k]=part[k]<0?part[k]*0x8000:part[k]*0x7fff;
+      emit(b.buffer);
+    }
+  };
+}
+const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
+
+// ---------- Engine: Gemini Live ----------
+function gemConnect(){
+  if(!running)return;
+  const url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(cfg.gemKey);
+  const sock=new WebSocket(url);let ready=false;
+  dot('wait');status('Подключаюсь к Gemini Live…');
+  sock.onopen=()=>{
+    const m=cfg.asrGem.startsWith('models/')?cfg.asrGem:'models/'+cfg.asrGem;
+    sock.send(JSON.stringify({setup:{model:m,generationConfig:{responseModalities:['TEXT']},inputAudioTranscription:{languageCodes:['en']}}}));
+  };
+  sock.onmessage=async ev=>{
+    let txt=typeof ev.data==='string'?ev.data:await ev.data.text();
+    let msg;try{msg=JSON.parse(txt)}catch(e){return}
+    if(msg.setupComplete){ready=true;dot('on');status('Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
+      const old=ws;ws=sock;if(old&&old!==sock){try{old.close()}catch(e){}}
+      clearTimeout(wsTimer);wsTimer=setTimeout(()=>{if(running)gemConnect()},9*60*1000+20000); // sessions are ~10 min max
+    }
+    const sc=msg.serverContent;
+    if(sc){
+      if(sc.interimInputTranscription&&sc.interimInputTranscription.text!=null)setInterim(sc.interimInputTranscription.text);
+      if(sc.inputTranscription&&sc.inputTranscription.text)addFinal(sc.inputTranscription.text);
+    }
+    if(msg.error)status('Gemini: '+(msg.error.message||JSON.stringify(msg.error)),1);
+  };
+  sock.onerror=()=>{if(!ready)status('Ошибка подключения к Gemini Live (ключ / модель / сеть?)',1)};
+  sock.onclose=ev=>{
+    if(ws===sock)ws=null;
+    if(!running)return;
+    if(ev.code!==1000||!ws){
+      dot('bad');status('Gemini закрыл соединение'+(ev.reason?': '+ev.reason:'')+' — переподключаюсь…',1);
+      if(!ws)setTimeout(()=>{if(running&&!ws)gemConnect()},ev.code===1008||ev.code===1007?5000:1200);
+    }
+  };
+}
+function gemSend(buf){if(ws&&ws.readyState===1)ws.send(JSON.stringify({realtimeInput:{audio:{data:b64(buf),mimeType:'audio/pcm;rate=16000'}}}))}
+
+// ---------- Engine: OpenAI chunks ----------
+function pickMime(){for(const m of['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'])if(window.MediaRecorder&&MediaRecorder.isTypeSupported(m))return m;return ''}
+function oaiLoop(){
+  if(!running)return;
+  const mime=pickMime();
+  const r=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);rec=r;
+  const parts=[];segPeak=0;
+  r.ondataavailable=e=>{if(e.data&&e.data.size)parts.push(e.data)};
+  r.onstop=()=>{
+    const peak=segPeak;
+    if(running)oaiLoop();
+    const blob=new Blob(parts,{type:r.mimeType||mime||'audio/webm'});
+    if(peak<0.004||blob.size<2000)return; // silence
+    oaiTranscribe(blob);
+  };
+  r.start();
+  setTimeout(()=>{if(r.state!=='inactive')r.stop()},Math.max(3,+cfg.chunk||6)*1000);
+}
+let oaiQueue=Promise.resolve();
+function oaiTranscribe(blob){
+  const ext=/mp4/.test(blob.type)?'m4a':/ogg/.test(blob.type)?'ogg':'webm';
+  const fd=new FormData();
+  fd.append('file',blob,'chunk.'+ext);
+  fd.append('model',cfg.asrOai);
+  const prev=(lines.slice(-3).map(l=>l.en).join(' ')+' '+pendingText).trim().slice(-300);
+  fd.append('prompt','English movie dialogue recorded in an outdoor cinema.'+(prev?' Previous: '+prev:''));
+  fd.append('languages[]','en');
+  const p=fetch('https://api.openai.com/v1/audio/transcriptions',{method:'POST',headers:{'Authorization':'Bearer '+cfg.oaiKey},body:fd})
+    .then(async r=>{if(!r.ok)throw new Error('OpenAI '+r.status+': '+(await r.text()).slice(0,200));return r.json()});
+  oaiQueue=oaiQueue.then(()=>p).then(j=>{dot('on');status('Слушаю (OpenAI, кусками по '+cfg.chunk+' с).');addFinal(j.text)}).catch(e=>{dot('bad');status(e.message,1)});
+}
+
+// ---------- start / stop ----------
+let wakeLock=null;
+async function wake(){if(!cfg.wake||!('wakeLock' in navigator))return;try{wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)wake()});
+
+async function start(){
+  const key=cfg.engine==='gemini'?cfg.gemKey:cfg.oaiKey;
+  if(!key){openSettings();status('Сначала вставь ключ '+(cfg.engine==='gemini'?'Gemini':'OpenAI')+' в настройках.',1);return}
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    status('Браузер не даёт микрофон: страница открыта не по https (сейчас '+location.protocol+'//). Открой приложение по https-ссылке.',1);return}
+  try{
+    status('Запрашиваю микрофон…');
+    await startMic();
+  }catch(e){
+    const n=e&&e.name;
+    status(n==='NotAllowedError'?'Микрофон запрещён для этого сайта: нажми на значок слева от адреса → Разрешения → Микрофон → Разрешить, и перезагрузи страницу.':
+      n==='NotFoundError'?'Микрофон не найден.':'Нет доступа к микрофону: '+(n?n+': ':'')+e.message,1);
+    stopMic();return}
+  running=true;
+  // continue timeline after previous lines
+  LS.set('offset',lines.length?lines[lines.length-1].t+1:0);t0=Date.now();
+  $('btnStart').textContent='■ Стоп';$('btnStart').classList.remove('primary');
+  wake();
+  if(cfg.engine==='gemini'){onPcm=makeResampler(16000,gemSend);gemConnect()}
+  else{onPcm=null;dot('wait');status('Слушаю (OpenAI), первый текст через ~'+cfg.chunk+' с…');oaiLoop()}
+}
+function stop(){
+  running=false;onPcm=null;clearTimeout(wsTimer);
+  if(ws){try{ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}))}catch(e){}try{ws.close(1000)}catch(e){}ws=null}
+  if(rec&&rec.state!=='inactive')try{rec.stop()}catch(e){}
+  stopMic();
+  if(pendingText){commitLine(pendingText);pendingText=''}
+  $('interim').textContent='';
+  if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null}
+  $('btnStart').textContent='▶ Старт';$('btnStart').classList.add('primary');
+  dot('');status('Остановлено. Субтитры сохранены.');
+}
+$('btnStart').onclick=()=>running?stop():start();
+
+// ---------- settings ----------
+function openSettings(){
+  $('kGem').value=cfg.gemKey;$('kOai').value=cfg.oaiKey;$('sEngine').value=cfg.engine;
+  $('sAsrModel').value=cfg.engine==='gemini'?cfg.asrGem:cfg.asrOai;$('sChunk').value=cfg.chunk;
+  $('sHelper').value=cfg.helper;$('sGemModel').value=cfg.gemModel;$('sOaiModel').value=cfg.oaiModel;
+  $('sNoise').checked=cfg.noise;$('sWake').checked=cfg.wake;
+  $('setSheet').classList.add('open');
+}
+$('sEngine').onchange=()=>{$('sAsrModel').value=$('sEngine').value==='gemini'?cfg.asrGem:cfg.asrOai};
+$('btnSettings').onclick=openSettings;
+$('setSheet').onclick=e=>{if(e.target.id==='setSheet')$('setSheet').classList.remove('open')};
+$('setSave').onclick=()=>{
+  const wasRunning=running;
+  const eng=$('sEngine').value;
+  cfg.gemKey=$('kGem').value.trim();cfg.oaiKey=$('kOai').value.trim();cfg.engine=eng;
+  if(eng==='gemini')cfg.asrGem=$('sAsrModel').value.trim()||'gemini-3.5-transcribe-live';else cfg.asrOai=$('sAsrModel').value.trim()||'gpt-transcribe';
+  cfg.chunk=Math.max(3,Math.min(20,+$('sChunk').value||6));
+  cfg.helper=$('sHelper').value;cfg.gemModel=$('sGemModel').value.trim()||'gemini-3.5-flash-lite';cfg.oaiModel=$('sOaiModel').value.trim()||'gpt-6-luna';
+  cfg.noise=$('sNoise').checked;cfg.wake=$('sWake').checked;
+  saveCfg();$('setSheet').classList.remove('open');
+  if(wasRunning){stop();start()}else status('Настройки сохранены.');
+};
+$('btnExport').onclick=()=>{
+  const txt=lines.map(l=>'['+fmt(l.t)+'] '+l.en+(l.ru?'\n    '+l.ru:'')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));
+  a.download='movie-subtitles-'+new Date().toISOString().slice(0,10)+'.txt';a.click();
+};
+$('btnClear').onclick=()=>{if(confirm('Удалить все сохранённые субтитры?')){lines=[];saveLines();LS.set('offset',0);renderAll()}};
+
+// dim screen (for the cinema)
+$('btnDim').onclick=()=>$('dim').classList.add('open');
+$('dim').onclick=()=>$('dim').classList.remove('open');
+
+updRu();renderAll();
+if(!cfg.gemKey&&!cfg.oaiKey)status('Открой ⚙️ и вставь ключ Gemini и/или OpenAI.');
+})();
+</script>
+</body>
+</html>
