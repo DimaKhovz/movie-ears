@@ -36,6 +36,9 @@ button.ghost{background:transparent;border-color:transparent;padding:6px 8px}
 .ln .ru.pending{color:var(--muted);font-style:italic}
 .ln.sel{background:#16161f}
 #interim{color:var(--muted);font-size:18px;padding:7px 0;font-style:italic}
+#interim .r{color:var(--ru);opacity:.75}
+.ln.rul .en{color:var(--ru)}
+#btnVoice.on{border-color:var(--acc2);color:var(--acc2)}
 #empty{color:var(--muted);text-align:center;margin-top:30px;padding:0 20px}
 #toBottom{position:fixed;right:14px;bottom:150px;display:none;border-radius:20px;background:var(--acc2);color:#00202e;border:0;font-weight:600}
 .bar{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
@@ -80,6 +83,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
   <button class="primary" id="btnStart">▶ Старт</button>
   <button id="btnWhat">❓ Что сказали?</button>
   <button id="btnRu">RU: выкл</button>
+  <button id="btnVoice">🎧 выкл</button>
 </div>
 <div class="ask">
   <input id="askInput" type="text" placeholder="Спросить про фильм / фразу…" enterkeyhint="send">
@@ -125,6 +129,31 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
   <input type="text" id="sOaiModel">
   <div class="hint">Дёшево: gpt-6-luna · умнее: gpt-6.2-sol</div>
 
+  <label>🎧 Русский голос в наушники</label>
+  <select id="sVoice">
+    <option value="off">Выключен</option>
+    <option value="live">Синхрон — Gemini Live Translate (быстро, ≈$0.04/мин ≈ $4.5 за фильм)</option>
+    <option value="tts">Эконом — перевод строк + голос телефона (≈$0.01/мин, задержка 2–4 с)</option>
+  </select>
+  <label>Модель синхрона</label>
+  <input type="text" id="sTrModel">
+  <div class="hint">gemini-4-live-translate (стабильная) · запасная: gemini-3.5-live-translate-preview</div>
+  <label>Голос синхрона</label>
+  <select id="sTrVoice">
+    <option value="">Как у актёра (копирует голос)</option>
+    <option value="Kore">Kore (женский)</option>
+    <option value="Puck">Puck (мужской)</option>
+    <option value="Charon">Charon (мужской, низкий)</option>
+    <option value="Aoede">Aoede (женский)</option>
+  </select>
+  <label>Громкость синхрона: <span id="vVol"></span></label>
+  <input type="range" id="sVol" min="0.2" max="3" step="0.1" style="width:100%">
+  <label>Скорость голоса телефона (эконом): <span id="vRate"></span></label>
+  <input type="range" id="sRate" min="0.8" max="1.8" step="0.05" style="width:100%">
+  <label>Микрофон</label>
+  <select id="sMic"><option value="">По умолчанию</option></select>
+  <div class="hint">С Bluetooth-наушниками выбери встроенный микрофон телефона, иначе звук пойдёт из микрофона наушников и в плохом качестве. Список появится после первого разрешения микрофона.</div>
+
   <div class="chk"><input type="checkbox" id="sNoise"><span>Шумоподавление микрофона (для шумного двора)</span></div>
   <div class="chk"><input type="checkbox" id="sWake" checked><span>Не гасить экран</span></div>
 
@@ -144,7 +173,8 @@ const LS={get(k,d){try{const v=localStorage.getItem('me_'+k);return v===null?d:J
 
 const cfg=Object.assign({
   gemKey:'',oaiKey:'',engine:'gemini',asrGem:'gemini-3.5-transcribe-live',asrOai:'gpt-transcribe',chunk:6,
-  helper:'gemini',gemModel:'gemini-3.5-flash-lite',oaiModel:'gpt-6-luna',noise:false,wake:true,ru:false
+  helper:'gemini',gemModel:'gemini-3.5-flash-lite',oaiModel:'gpt-6-luna',noise:false,wake:true,ru:false,
+  voice:'off',trModel:'gemini-4-live-translate',trVoice:'',vol:1.4,rate:1.2,mic:''
 },LS.get('cfg',{}));
 const saveCfg=()=>LS.set('cfg',cfg);
 
@@ -166,7 +196,7 @@ $('toBottom').onclick=()=>{feed.scrollTop=feed.scrollHeight;stick=true};
 const scrollDown=()=>{if(stick)feed.scrollTop=feed.scrollHeight};
 
 function lineEl(l,i){
-  const d=document.createElement('div');d.className='ln';d.dataset.i=i;
+  const d=document.createElement('div');d.className='ln'+(l.lang==='ru'?' rul':'');d.dataset.i=i;
   const words=l.en.split(/(\s+)/).map(w=>/\S/.test(w)?'<span class="w">'+esc(w)+'</span>':w).join('');
   d.innerHTML='<div class="en"><span class="t">'+fmt(l.t)+'</span>'+words+'</div>'+
     (l.ru?'<div class="ru">'+esc(l.ru)+'</div>':(cfg.ru&&l.ruPending?'<div class="ru pending">перевожу…</div>':''));
@@ -186,28 +216,39 @@ function renderLine(i){
 }
 
 // ---------- adding transcript ----------
-function addFinal(text){
-  text=(text||'').replace(/\s+/g,' ').trim();
-  if(!text)return;
-  pendingText=(pendingText?pendingText+' ':'')+text;
-  lastFinalAt=Date.now();
-  // cut complete sentences
-  let m;
-  while((m=pendingText.match(/^(.{12,}?[.!?…]["')\]]?)\s+(.*)$/))){commitLine(m[1]);pendingText=m[2]}
-  if(pendingText.length>160){commitLine(pendingText);pendingText=''}
-  $('interim').textContent=pendingText;
-  clearTimeout(flushTimer);
-  flushTimer=setTimeout(()=>{if(pendingText){commitLine(pendingText);pendingText='';$('interim').textContent=''}},2500);
+let pendingRu='',flushRuTimer=null,interimEn='';
+function showInterim(){
+  const en=(pendingText+' '+interimEn).trim();
+  $('interim').innerHTML=(en?'<div>'+esc(en)+'</div>':'')+(pendingRu?'<div class="r">'+esc(pendingRu)+'</div>':'');
   scrollDown();
 }
-function commitLine(text){
+// lang: 'en' (original) or 'ru' (spoken translation transcript)
+function addFinal(text,lang){
+  text=(text||'').replace(/\s+/g,' ');
+  if(!text.trim())return;
+  const ru=lang==='ru';
+  let p=ru?pendingRu:pendingText;
+  // Live models may stream word pieces with their own spacing
+  p=(p&&!/^\s/.test(text)&&!/\s$/.test(p)&&!/^[,.!?;:…'’)»\]-]/.test(text)?p+' ':p)+text;
+  p=p.replace(/\s+/g,' ').replace(/^\s+/,'');
+  let m;
+  while((m=p.match(/^(.{12,}?[.!?…]["')\]»]?)\s+(.*)$/))){commitLine(m[1],lang);p=m[2]}
+  if(p.length>170){commitLine(p,lang);p=''}
+  if(ru)pendingRu=p;else{pendingText=p;interimEn=''}
+  lastFinalAt=Date.now();
+  showInterim();
+  if(ru){clearTimeout(flushRuTimer);flushRuTimer=setTimeout(()=>{if(pendingRu.trim()){commitLine(pendingRu,'ru');pendingRu='';showInterim()}},2500)}
+  else{clearTimeout(flushTimer);flushTimer=setTimeout(()=>{if(pendingText.trim()){commitLine(pendingText);pendingText='';showInterim()}},2500)}
+}
+function commitLine(text,lang){
   const l={t:(Date.now()-t0)/1000+(LS.get('offset',0)),en:text.trim()};
   if(!l.en)return;
+  if(lang==='ru')l.lang='ru';
   lines.push(l);const i=lines.length-1;
-  if(cfg.ru){l.ruPending=true;translateLine(i)}
+  if(!l.lang&&cfg.voice!=='live'&&(cfg.ru||(cfg.voice==='tts'&&running))){l.ruPending=true;translateLine(i,true)}
   renderLine(i);saveLines();
 }
-function setInterim(text){$('interim').textContent=(pendingText?pendingText+' ':'')+(text||'');scrollDown()}
+function setInterim(text){interimEn=text||'';showInterim()}
 
 // ---------- LLM helper ----------
 const SYS='Ты помощник для русскоязычного зрителя, который смотрит фильм на английском (уровень английского — средний, хочет практиковаться). Субтитры получены автоматическим распознаванием речи из динамиков кинотеатра под открытым небом, поэтому в них бывают ошибки — если слово явно распознано неверно, догадайся, что имелось в виду, и скажи об этом. Отвечай по-русски, кратко и по делу, без markdown-заголовков.';
@@ -259,13 +300,28 @@ async function oaiText(prompt){
   return pickText(await r.json()).trim();
 }
 
-function ctxBefore(i,n){return lines.slice(Math.max(0,i-n),i).map(l=>l.en).join('\n')}
-async function translateLine(i){
+const enLines=()=>lines.filter(l=>!l.lang);
+function ctxBefore(i,n){return lines.slice(0,i).filter(l=>!l.lang).slice(-n).map(l=>l.en).join('\n')}
+async function translateLine(i,live){
   const l=lines[i];if(!l)return;
+  let ok=false;
   try{
-    l.ru=await llm('Предыдущие реплики (для контекста):\n'+(ctxBefore(i,4)||'—')+'\n\nПереведи на естественный русский ТОЛЬКО эту реплику, верни только перевод, без пояснений:\n'+l.en);
+    l.ru=await llm('Предыдущие реплики (для контекста):\n'+(ctxBefore(i,4)||'—')+'\n\nПереведи на естественный разговорный русский ТОЛЬКО эту реплику, коротко, как в дубляже. Верни только перевод, без пояснений:\n'+l.en);
+    ok=true;
   }catch(e){l.ru='⚠ '+e.message}
   l.ruPending=false;renderLine(i);saveLines();
+  if(ok&&live&&running&&cfg.voice==='tts')speak(l.ru);
+}
+// ---------- phone TTS (economy voice) ----------
+let ruVoice=null;
+function pickRuVoice(){const vs=(window.speechSynthesis&&speechSynthesis.getVoices())||[];ruVoice=vs.find(v=>/^ru/i.test(v.lang)&&/google|natural|online/i.test(v.name))||vs.find(v=>/^ru/i.test(v.lang))||null}
+if(window.speechSynthesis){pickRuVoice();speechSynthesis.onvoiceschanged=pickRuVoice}
+function speak(text){
+  if(!window.speechSynthesis||!text)return;
+  // stay in sync with the film: if we're behind, drop what is queued
+  if(speechSynthesis.pending)speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.lang='ru-RU';if(ruVoice)u.voice=ruVoice;u.rate=+cfg.rate||1.2;
+  speechSynthesis.speak(u);
 }
 
 // ---------- answer sheet ----------
@@ -302,6 +358,7 @@ function breakdown(i){
 $('lines').addEventListener('click',e=>{
   const ln=e.target.closest('.ln');if(!ln)return;
   const i=+ln.dataset.i;
+  if(lines[i]&&lines[i].lang==='ru')return;
   document.querySelectorAll('.sel').forEach(x=>x.classList.remove('sel'));
   ln.classList.add('sel');
   if(e.target.classList.contains('w')){
@@ -313,16 +370,17 @@ $('lines').addEventListener('click',e=>{
 
 $('btnWhat').onclick=()=>{
   const now=running?(Date.now()-t0)/1000+LS.get('offset',0):(lines.length?lines[lines.length-1].t:0);
-  let recent=lines.filter(l=>l.t>=now-45);
-  if(recent.length<3)recent=lines.slice(-5);
+  const EN=enLines();
+  let recent=EN.filter(l=>l.t>=now-45);
+  if(recent.length<3)recent=EN.slice(-5);
   const txt=recent.map(l=>l.en).join('\n')+(pendingText?'\n'+pendingText:'');
   if(!txt.trim()){status('Пока нечего объяснять — субтитров нет.',1);return}
-  ask('Что сейчас сказали',txt,'Последние реплики фильма (примерно 30–45 сек):\n'+txt+'\n\nЧуть раньше:\n'+lines.slice(Math.max(0,lines.length-recent.length-8),lines.length-recent.length).map(l=>l.en).join('\n')+'\n\nОбъясни, что сейчас было сказано: дай перевод последних реплик на русский и коротко поясни непонятные места (сленг, шутки, отсылки). Если по контексту понятно, кто что говорит или что происходит — скажи.');
+  ask('Что сейчас сказали',txt,'Последние реплики фильма (примерно 30–45 сек):\n'+txt+'\n\nЧуть раньше:\n'+EN.slice(Math.max(0,EN.length-recent.length-8),EN.length-recent.length).map(l=>l.en).join('\n')+'\n\nОбъясни, что сейчас было сказано: дай перевод последних реплик на русский и коротко поясни непонятные места (сленг, шутки, отсылки). Если по контексту понятно, кто что говорит или что происходит — скажи.');
 };
 function sendAsk(){
   const q=$('askInput').value.trim();if(!q)return;
   $('askInput').value='';$('askInput').blur();
-  const ctx=lines.slice(-60).map(l=>'['+fmt(l.t)+'] '+l.en).join('\n')+(pendingText?'\n'+pendingText:'');
+  const ctx=enLines().slice(-60).map(l=>'['+fmt(l.t)+'] '+l.en).join('\n')+(pendingText?'\n'+pendingText:'');
   ask('Ответ',q,'Субтитры фильма за последние минуты (с метками времени):\n'+(ctx||'—')+'\n\nВопрос зрителя: '+q);
 }
 $('btnAsk').onclick=sendAsk;
@@ -330,7 +388,7 @@ $('askInput').addEventListener('keydown',e=>{if(e.key==='Enter')sendAsk()});
 
 $('btnRu').onclick=()=>{
   cfg.ru=!cfg.ru;saveCfg();updRu();
-  if(cfg.ru){const from=Math.max(0,lines.length-3);for(let i=from;i<lines.length;i++)if(!lines[i].ru){lines[i].ruPending=true;translateLine(i)}renderAll()}
+  if(cfg.ru){const from=Math.max(0,lines.length-3);for(let i=from;i<lines.length;i++)if(!lines[i].ru&&!lines[i].lang){lines[i].ruPending=true;translateLine(i)}renderAll()}
 };
 function updRu(){$('btnRu').textContent='RU: '+(cfg.ru?'вкл':'выкл');$('btnRu').style.borderColor=cfg.ru?'var(--ru)':''}
 
@@ -338,7 +396,11 @@ function updRu(){$('btnRu').textContent='RU: '+(cfg.ru?'вкл':'выкл');$('b
 const WORKLET=`class P extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',P);`;
 let onPcm=null,resPos=0,outBuf=[];
 async function startMic(){
-  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:!!cfg.noise,autoGainControl:true,channelCount:1}});
+  const ac={echoCancellation:false,noiseSuppression:!!cfg.noise,autoGainControl:true,channelCount:1};
+  if(cfg.mic)ac.deviceId={exact:cfg.mic};
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:ac})}
+  catch(e){if(cfg.mic&&e.name==='OverconstrainedError'){delete ac.deviceId;stream=await navigator.mediaDevices.getUserMedia({audio:ac})}else throw e}
+  loadMics();
   actx=new (window.AudioContext||window.webkitAudioContext)();
   if(actx.state==='suspended')await actx.resume();
   const url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
@@ -354,11 +416,40 @@ async function startMic(){
     if(onPcm)onPcm(f);
   };
 }
+async function loadMics(){
+  try{
+    const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+    const sel=$('sMic');sel.innerHTML='<option value="">По умолчанию</option>'+ds.map((d,k)=>'<option value="'+esc(d.deviceId)+'">'+esc(d.label||('Микрофон '+(k+1)))+'</option>').join('');
+    sel.value=cfg.mic||'';
+  }catch(e){}
+}
+// ---------- playback of translated speech (24 kHz PCM16) ----------
+let playT=0,playGain=null;
+function playPcm24(b64data){
+  if(!actx)return;
+  const bin=atob(b64data),n=bin.length>>1;
+  if(!n)return;
+  const buf=actx.createBuffer(1,n,24000),ch=buf.getChannelData(0);
+  for(let k=0;k<n;k++){let v=bin.charCodeAt(2*k)|(bin.charCodeAt(2*k+1)<<8);if(v>=32768)v-=65536;ch[k]=v/32768}
+  if(!playGain){playGain=actx.createGain();playGain.connect(actx.destination)}
+  playGain.gain.value=+cfg.vol||1;
+  const s=actx.createBufferSource();s.buffer=buf;s.connect(playGain);
+  const now=actx.currentTime;
+  if(playT<now+0.03)playT=now+0.03;
+  const lag=playT-now;
+  // if the voice falls behind the film, speed it up a little; if far behind, skip ahead
+  if(lag>6){queued.forEach(q=>{try{q.stop()}catch(e){}});queued=[];playT=now+0.03}
+  const rate=lag>3?1.25:lag>1.5?1.12:1;
+  s.playbackRate.value=rate;
+  s.onended=()=>{queued=queued.filter(q=>q!==s)};queued.push(s);
+  s.start(playT);playT+=buf.duration/rate;
+}
+let queued=[];
 function stopMic(){
   try{node&&node.disconnect();src&&src.disconnect()}catch(e){}
   try{actx&&actx.close()}catch(e){}
   if(stream)stream.getTracks().forEach(t=>t.stop());
-  stream=actx=node=src=null;$('meter').firstChild.style.width='0';
+  stream=actx=node=src=playGain=null;playT=0;$('meter').firstChild.style.width='0';
 }
 // resample float32 at actx.sampleRate -> 16k PCM16, emits ~100ms chunks
 function makeResampler(target,emit){
@@ -382,33 +473,47 @@ function gemConnect(){
   if(!running)return;
   const url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(cfg.gemKey);
   const sock=new WebSocket(url);let ready=false;
-  dot('wait');status('Подключаюсь к Gemini Live…');
+  const tr=cfg.voice==='live';
+  dot('wait');status(tr?'Подключаюсь к Gemini Live Translate…':'Подключаюсь к Gemini Live…');
+  const markReady=()=>{
+    if(ready)return;ready=true;dot('on');
+    status(tr?'🎧 Синхрон RU идёт в наушники. Нажми на английское слово, чтобы объяснить.':'Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
+    const old=ws;ws=sock;if(old&&old!==sock){setTimeout(()=>{try{old.close()}catch(e){}},tr?4000:0)}
+    clearTimeout(wsTimer);wsTimer=setTimeout(()=>{if(running)gemConnect()},9*60*1000+20000); // sessions are ~10 min max
+  };
   sock.onopen=()=>{
-    const m=cfg.asrGem.startsWith('models/')?cfg.asrGem:'models/'+cfg.asrGem;
-    sock.send(JSON.stringify({setup:{model:m,generationConfig:{responseModalities:['TEXT']},inputAudioTranscription:{languageCodes:['en']}}}));
+    const mod=tr?cfg.trModel:cfg.asrGem;
+    const m=mod.startsWith('models/')?mod:'models/'+mod;
+    let setup;
+    if(tr){
+      const gc={responseModalities:['AUDIO'],translationConfig:{targetLanguageCode:'ru',echoTargetLanguage:false}};
+      if(cfg.trVoice)gc.speechConfig={voiceConfig:{prebuiltVoiceConfig:{voiceName:cfg.trVoice}}};
+      setup={model:m,inputAudioTranscription:{},outputAudioTranscription:{},generationConfig:gc};
+    }else setup={model:m,generationConfig:{responseModalities:['TEXT']},inputAudioTranscription:{languageCodes:['en']}};
+    sock.send(JSON.stringify({setup}));
+    setTimeout(()=>{if(sock.readyState===1&&!ready)markReady()},3000);
   };
   sock.onmessage=async ev=>{
     let txt=typeof ev.data==='string'?ev.data:await ev.data.text();
     let msg;try{msg=JSON.parse(txt)}catch(e){return}
-    if(msg.setupComplete){ready=true;dot('on');status('Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
-      const old=ws;ws=sock;if(old&&old!==sock){try{old.close()}catch(e){}}
-      clearTimeout(wsTimer);wsTimer=setTimeout(()=>{if(running)gemConnect()},9*60*1000+20000); // sessions are ~10 min max
-    }
+    if(msg.setupComplete)markReady();
+    if(msg.goAway&&running&&ws===sock)gemConnect();
     const sc=msg.serverContent;
     if(sc){
       if(sc.interimInputTranscription&&sc.interimInputTranscription.text!=null)setInterim(sc.interimInputTranscription.text);
       if(sc.inputTranscription&&sc.inputTranscription.text)addFinal(sc.inputTranscription.text);
+      if(sc.outputTranscription&&sc.outputTranscription.text)addFinal(sc.outputTranscription.text,'ru');
+      if(sc.modelTurn&&sc.modelTurn.parts)for(const p of sc.modelTurn.parts){if(p.inlineData&&p.inlineData.data)playPcm24(p.inlineData.data)}
     }
     if(msg.error)status('Gemini: '+(msg.error.message||JSON.stringify(msg.error)),1);
   };
   sock.onerror=()=>{if(!ready)status('Ошибка подключения к Gemini Live (ключ / модель / сеть?)',1)};
   sock.onclose=ev=>{
-    if(ws===sock)ws=null;
-    if(!running)return;
-    if(ev.code!==1000||!ws){
-      dot('bad');status('Gemini закрыл соединение'+(ev.reason?': '+ev.reason:'')+' — переподключаюсь…',1);
-      if(!ws)setTimeout(()=>{if(running&&!ws)gemConnect()},ev.code===1008||ev.code===1007?5000:1200);
-    }
+    const wasCurrent=ws===sock;
+    if(wasCurrent)ws=null;
+    if(!running||(!wasCurrent&&ws))return; // an old session we replaced on purpose
+    dot('bad');status('Gemini закрыл соединение'+(ev.reason?': '+ev.reason:'')+' — переподключаюсь…',1);
+    setTimeout(()=>{if(running&&!ws)gemConnect()},ev.code===1008||ev.code===1007?5000:1200);
   };
 }
 function gemSend(buf){if(ws&&ws.readyState===1)ws.send(JSON.stringify({realtimeInput:{audio:{data:b64(buf),mimeType:'audio/pcm;rate=16000'}}}))}
@@ -451,8 +556,10 @@ async function wake(){if(!cfg.wake||!('wakeLock' in navigator))return;try{wakeLo
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)wake()});
 
 async function start(){
-  const key=cfg.engine==='gemini'?cfg.gemKey:cfg.oaiKey;
-  if(!key){openSettings();status('Сначала вставь ключ '+(cfg.engine==='gemini'?'Gemini':'OpenAI')+' в настройках.',1);return}
+  const useGem=cfg.engine==='gemini'||cfg.voice==='live';
+  const key=useGem?cfg.gemKey:cfg.oaiKey;
+  if(!key){openSettings();status('Сначала вставь ключ '+(useGem?'Gemini':'OpenAI')+' в настройках.',1);return}
+  if(cfg.voice==='tts'&&window.speechSynthesis){try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}} // unlock TTS on tap
   if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     status('Браузер не даёт микрофон: страница открыта не по https (сейчас '+location.protocol+'//). Открой приложение по https-ссылке.',1);return}
   try{
@@ -468,7 +575,7 @@ async function start(){
   LS.set('offset',lines.length?lines[lines.length-1].t+1:0);t0=Date.now();
   $('btnStart').textContent='■ Стоп';$('btnStart').classList.remove('primary');
   wake();
-  if(cfg.engine==='gemini'){onPcm=makeResampler(16000,gemSend);gemConnect()}
+  if(useGem){onPcm=makeResampler(16000,gemSend);gemConnect()}
   else{onPcm=null;dot('wait');status('Слушаю (OpenAI), первый текст через ~'+cfg.chunk+' с…');oaiLoop()}
 }
 function stop(){
@@ -476,8 +583,11 @@ function stop(){
   if(ws){try{ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}))}catch(e){}try{ws.close(1000)}catch(e){}ws=null}
   if(rec&&rec.state!=='inactive')try{rec.stop()}catch(e){}
   stopMic();
-  if(pendingText){commitLine(pendingText);pendingText=''}
-  $('interim').textContent='';
+  if(pendingText.trim()){commitLine(pendingText);pendingText=''}
+  if(pendingRu.trim()){commitLine(pendingRu,'ru');pendingRu=''}
+  interimEn='';$('interim').textContent='';
+  if(window.speechSynthesis)speechSynthesis.cancel();
+  queued=[];
   if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null}
   $('btnStart').textContent='▶ Старт';$('btnStart').classList.add('primary');
   dot('');status('Остановлено. Субтитры сохранены.');
@@ -490,8 +600,23 @@ function openSettings(){
   $('sAsrModel').value=cfg.engine==='gemini'?cfg.asrGem:cfg.asrOai;$('sChunk').value=cfg.chunk;
   $('sHelper').value=cfg.helper;$('sGemModel').value=cfg.gemModel;$('sOaiModel').value=cfg.oaiModel;
   $('sNoise').checked=cfg.noise;$('sWake').checked=cfg.wake;
+  $('sVoice').value=cfg.voice;$('sTrModel').value=cfg.trModel;$('sTrVoice').value=cfg.trVoice;
+  $('sVol').value=cfg.vol;$('sRate').value=cfg.rate;updRangeLabels();
+  $('sMic').value=cfg.mic||'';
   $('setSheet').classList.add('open');
 }
+function updRangeLabels(){$('vVol').textContent='×'+(+$('sVol').value).toFixed(1);$('vRate').textContent='×'+(+$('sRate').value).toFixed(2)}
+$('sVol').oninput=()=>{updRangeLabels();cfg.vol=+$('sVol').value;if(playGain)playGain.gain.value=cfg.vol;saveCfg()};
+$('sRate').oninput=updRangeLabels;
+const VOICE_LABEL={off:'🎧 выкл',live:'🎧 синхрон',tts:'🎧 эконом'};
+function updVoice(){const b=$('btnVoice');b.textContent=VOICE_LABEL[cfg.voice]||VOICE_LABEL.off;b.classList.toggle('on',cfg.voice!=='off')}
+$('btnVoice').onclick=()=>{
+  const order=['off','live','tts'];
+  cfg.voice=order[(order.indexOf(cfg.voice)+1)%order.length];saveCfg();updVoice();
+  status(cfg.voice==='live'?'🎧 Синхрон: Gemini Live Translate переводит голосом в наушники (≈$0.04/мин).':
+    cfg.voice==='tts'?'🎧 Эконом: каждая фраза переводится и читается голосом телефона (дёшево, задержка 2–4 с).':'🎧 Голос выключен, только субтитры.');
+  if(running){stop();start()}
+};
 $('sEngine').onchange=()=>{$('sAsrModel').value=$('sEngine').value==='gemini'?cfg.asrGem:cfg.asrOai};
 $('btnSettings').onclick=openSettings;
 $('setSheet').onclick=e=>{if(e.target.id==='setSheet')$('setSheet').classList.remove('open')};
@@ -503,7 +628,9 @@ $('setSave').onclick=()=>{
   cfg.chunk=Math.max(3,Math.min(20,+$('sChunk').value||6));
   cfg.helper=$('sHelper').value;cfg.gemModel=$('sGemModel').value.trim()||'gemini-3.5-flash-lite';cfg.oaiModel=$('sOaiModel').value.trim()||'gpt-6-luna';
   cfg.noise=$('sNoise').checked;cfg.wake=$('sWake').checked;
-  saveCfg();$('setSheet').classList.remove('open');
+  cfg.voice=$('sVoice').value;cfg.trModel=$('sTrModel').value.trim()||'gemini-4-live-translate';cfg.trVoice=$('sTrVoice').value;
+  cfg.vol=+$('sVol').value||1.4;cfg.rate=+$('sRate').value||1.2;cfg.mic=$('sMic').value;
+  saveCfg();updVoice();$('setSheet').classList.remove('open');
   if(wasRunning){stop();start()}else status('Настройки сохранены.');
 };
 $('btnExport').onclick=()=>{
@@ -517,7 +644,8 @@ $('btnClear').onclick=()=>{if(confirm('Удалить все сохранённ�
 $('btnDim').onclick=()=>$('dim').classList.add('open');
 $('dim').onclick=()=>$('dim').classList.remove('open');
 
-updRu();renderAll();
+updRu();updVoice();renderAll();
+if(navigator.mediaDevices&&navigator.mediaDevices.enumerateDevices)loadMics();
 if(!cfg.gemKey&&!cfg.oaiKey)status('Открой ⚙️ и вставь ключ Gemini и/или OpenAI.');
 })();
 </script>
