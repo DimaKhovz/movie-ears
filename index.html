@@ -133,6 +133,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
   <select id="sVoice">
     <option value="off">Выключен</option>
     <option value="live">Синхрон — Gemini Live Translate (быстро, ≈$0.04/мин ≈ $4.5 за фильм)</option>
+    <option value="livetext">Живой перевод текстом — тот же синхрон, но без звука (≈$0.04/мин)</option>
     <option value="tts">Эконом — перевод строк + голос телефона (≈$0.01/мин, задержка 2–4 с)</option>
   </select>
   <label>Модель синхрона</label>
@@ -241,11 +242,12 @@ function addFinal(text,lang){
   if(ru){clearTimeout(flushRuTimer);flushRuTimer=setTimeout(()=>{if(pendingRu.trim()){commitLine(pendingRu,'ru');pendingRu='';showInterim()}},2500)}
   else{clearTimeout(flushTimer);flushTimer=setTimeout(()=>{if(pendingText.trim()){commitLine(pendingText);pendingText='';showInterim()}},2500)}
 }
+function isLive(){return cfg.voice==='live'||cfg.voice==='livetext'}
 // ---------- loop guard for live translation ----------
 let recentRu=[],lastBreak=0,loopCount=0;
 const normRu=s=>s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim();
 function checkLoop(text,committed){
-  if(cfg.voice!=='live'||!running)return;
+  if(!isLive()||!running)return;
   const n=normRu(text);
   if(committed){
     if(n.length<4)return;
@@ -268,7 +270,7 @@ function commitLine(text,lang){
   if(!l.en)return;
   if(lang==='ru')l.lang='ru';
   lines.push(l);const i=lines.length-1;
-  if(!l.lang&&cfg.voice!=='live'&&(cfg.ru||(cfg.voice==='tts'&&running))){l.ruPending=true;translateLine(i,true)}
+  if(!l.lang&&!isLive()&&(cfg.ru||(cfg.voice==='tts'&&running))){l.ruPending=true;translateLine(i,true)}
   renderLine(i);saveLines();
 }
 function setInterim(text){interimEn=text||'';showInterim()}
@@ -496,11 +498,11 @@ function gemConnect(){
   if(!running)return;
   const url='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key='+encodeURIComponent(cfg.gemKey);
   const sock=new WebSocket(url);let ready=false;
-  const tr=cfg.voice==='live';
+  const tr=isLive(),mute=cfg.voice==='livetext';
   dot('wait');status(tr?'Подключаюсь к Gemini Live Translate…':'Подключаюсь к Gemini Live…');
   const markReady=()=>{
     if(ready)return;ready=true;dot('on');
-    status(tr?'🎧 Синхрон RU идёт в наушники.'+(loopCount?' Сброшено зацикливаний: '+loopCount+'.':' Нажми на английское слово, чтобы объяснить.'):'Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
+    status(tr?(mute?'📝 Живой перевод текстом (без звука).':'🎧 Синхрон RU идёт в наушники.')+(loopCount?' Сброшено зацикливаний: '+loopCount+'.':' Нажми на английское слово, чтобы объяснить.'):'Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
     const old=ws;ws=sock;if(old&&old!==sock){setTimeout(()=>{try{old.close()}catch(e){}},tr?4000:0)}
     clearTimeout(wsTimer);wsTimer=setTimeout(()=>{if(running)gemConnect()},9*60*1000+20000); // sessions are ~10 min max
   };
@@ -527,7 +529,7 @@ function gemConnect(){
       if(sc.interimInputTranscription&&sc.interimInputTranscription.text!=null)setInterim(sc.interimInputTranscription.text);
       if(sc.inputTranscription&&sc.inputTranscription.text)addFinal(sc.inputTranscription.text);
       if(sc.outputTranscription&&sc.outputTranscription.text)addFinal(sc.outputTranscription.text,'ru');
-      if(sc.modelTurn&&sc.modelTurn.parts)for(const p of sc.modelTurn.parts){if(p.inlineData&&p.inlineData.data)playPcm24(p.inlineData.data)}
+      if(sc.modelTurn&&sc.modelTurn.parts)for(const p of sc.modelTurn.parts){if(!mute&&p.inlineData&&p.inlineData.data)playPcm24(p.inlineData.data)}
     }
     if(msg.error)status('Gemini: '+(msg.error.message||JSON.stringify(msg.error)),1);
   };
@@ -581,7 +583,7 @@ async function wake(){if(!cfg.wake||!('wakeLock' in navigator))return;try{wakeLo
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&running)wake()});
 
 async function start(){
-  const useGem=cfg.engine==='gemini'||cfg.voice==='live';
+  const useGem=cfg.engine==='gemini'||isLive();
   const key=useGem?cfg.gemKey:cfg.oaiKey;
   if(!key){openSettings();status('Сначала вставь ключ '+(useGem?'Gemini':'OpenAI')+' в настройках.',1);return}
   if(cfg.voice==='tts'&&window.speechSynthesis){try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}catch(e){}} // unlock TTS on tap
@@ -633,12 +635,12 @@ function openSettings(){
 function updRangeLabels(){$('vVol').textContent='×'+(+$('sVol').value).toFixed(1);$('vRate').textContent='×'+(+$('sRate').value).toFixed(2)}
 $('sVol').oninput=()=>{updRangeLabels();cfg.vol=+$('sVol').value;if(playGain)playGain.gain.value=cfg.vol;saveCfg()};
 $('sRate').oninput=updRangeLabels;
-const VOICE_LABEL={off:'🎧 выкл',live:'🎧 синхрон',tts:'🎧 эконом'};
+const VOICE_LABEL={off:'🎧 выкл',live:'🎧 синхрон',livetext:'📝 живой текст',tts:'🎧 эконом'};
 function updVoice(){const b=$('btnVoice');b.textContent=VOICE_LABEL[cfg.voice]||VOICE_LABEL.off;b.classList.toggle('on',cfg.voice!=='off')}
 $('btnVoice').onclick=()=>{
-  const order=['off','live','tts'];
+  const order=['off','live','livetext','tts'];
   cfg.voice=order[(order.indexOf(cfg.voice)+1)%order.length];saveCfg();updVoice();
-  status(cfg.voice==='live'?'🎧 Синхрон: Gemini Live Translate переводит голосом в наушники (≈$0.04/мин).':
+  status(cfg.voice==='live'?'🎧 Синхрон: Gemini Live Translate переводит голосом в наушники (≈$0.04/мин).':cfg.voice==='livetext'?'📝 Живой перевод: русский текст появляется сразу, без звука (≈$0.04/мин).':
     cfg.voice==='tts'?'🎧 Эконом: каждая фраза переводится и читается голосом телефона (дёшево, задержка 2–4 с).':'🎧 Голос выключен, только субтитры.');
   if(running){stop();start()}
 };
