@@ -154,6 +154,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
   <select id="sMic"><option value="">По умолчанию</option></select>
   <div class="hint">С Bluetooth-наушниками выбери встроенный микрофон телефона, иначе звук пойдёт из микрофона наушников и в плохом качестве. Список появится после первого разрешения микрофона.</div>
 
+  <div class="chk"><input type="checkbox" id="sEcho"><span>Эхоподавление — включи, если слушаешь синхрон без наушников (через динамик)</span></div>
   <div class="chk"><input type="checkbox" id="sNoise"><span>Шумоподавление микрофона (для шумного двора)</span></div>
   <div class="chk"><input type="checkbox" id="sWake" checked><span>Не гасить экран</span></div>
 
@@ -234,13 +235,35 @@ function addFinal(text,lang){
   let m;
   while((m=p.match(/^(.{12,}?[.!?…]["')\]»]?)\s+(.*)$/))){commitLine(m[1],lang);p=m[2]}
   if(p.length>170){commitLine(p,lang);p=''}
-  if(ru)pendingRu=p;else{pendingText=p;interimEn=''}
+  if(ru){pendingRu=p;checkLoop(p,false)}else{pendingText=p;interimEn=''}
   lastFinalAt=Date.now();
   showInterim();
   if(ru){clearTimeout(flushRuTimer);flushRuTimer=setTimeout(()=>{if(pendingRu.trim()){commitLine(pendingRu,'ru');pendingRu='';showInterim()}},2500)}
   else{clearTimeout(flushTimer);flushTimer=setTimeout(()=>{if(pendingText.trim()){commitLine(pendingText);pendingText='';showInterim()}},2500)}
 }
+// ---------- loop guard for live translation ----------
+let recentRu=[],lastBreak=0,loopCount=0;
+const normRu=s=>s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu,' ').replace(/\s+/g,' ').trim();
+function checkLoop(text,committed){
+  if(cfg.voice!=='live'||!running)return;
+  const n=normRu(text);
+  if(committed){
+    if(n.length<4)return;
+    recentRu.push(n);recentRu=recentRu.slice(-5);
+    if(recentRu.filter(x=>x===n).length>=3||(recentRu.length>=2&&recentRu[recentRu.length-2]===n&&n.length>15))loopBreak();
+  }else if(/(.{8,}?) ?\1 ?\1/u.test(n))loopBreak();
+}
+function loopBreak(){
+  if(Date.now()-lastBreak<4000)return;
+  lastBreak=Date.now();loopCount++;recentRu=[];pendingRu='';showInterim();
+  queued.forEach(q=>{try{q.stop()}catch(e){}});queued=[];playT=0;
+  status('🔁 Перевод зациклился — перезапускаю сессию. Если повторяется, слушай только в наушниках.',1);
+  const old=ws;ws=null;
+  if(old){old._killed=true;try{old.close()}catch(e){}}
+  gemConnect();
+}
 function commitLine(text,lang){
+  if(lang==='ru')checkLoop(text,true);
   const l={t:(Date.now()-t0)/1000+(LS.get('offset',0)),en:text.trim()};
   if(!l.en)return;
   if(lang==='ru')l.lang='ru';
@@ -396,7 +419,7 @@ function updRu(){$('btnRu').textContent='RU: '+(cfg.ru?'вкл':'выкл');$('b
 const WORKLET=`class P extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',P);`;
 let onPcm=null,resPos=0,outBuf=[];
 async function startMic(){
-  const ac={echoCancellation:false,noiseSuppression:!!cfg.noise,autoGainControl:true,channelCount:1};
+  const ac={echoCancellation:!!cfg.echo,noiseSuppression:!!cfg.noise,autoGainControl:true,channelCount:1};
   if(cfg.mic)ac.deviceId={exact:cfg.mic};
   try{stream=await navigator.mediaDevices.getUserMedia({audio:ac})}
   catch(e){if(cfg.mic&&e.name==='OverconstrainedError'){delete ac.deviceId;stream=await navigator.mediaDevices.getUserMedia({audio:ac})}else throw e}
@@ -477,7 +500,7 @@ function gemConnect(){
   dot('wait');status(tr?'Подключаюсь к Gemini Live Translate…':'Подключаюсь к Gemini Live…');
   const markReady=()=>{
     if(ready)return;ready=true;dot('on');
-    status(tr?'🎧 Синхрон RU идёт в наушники. Нажми на английское слово, чтобы объяснить.':'Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
+    status(tr?'🎧 Синхрон RU идёт в наушники.'+(loopCount?' Сброшено зацикливаний: '+loopCount+'.':' Нажми на английское слово, чтобы объяснить.'):'Слушаю (Gemini Live). Нажми на слово, чтобы объяснить.');
     const old=ws;ws=sock;if(old&&old!==sock){setTimeout(()=>{try{old.close()}catch(e){}},tr?4000:0)}
     clearTimeout(wsTimer);wsTimer=setTimeout(()=>{if(running)gemConnect()},9*60*1000+20000); // sessions are ~10 min max
   };
@@ -496,6 +519,7 @@ function gemConnect(){
   sock.onmessage=async ev=>{
     let txt=typeof ev.data==='string'?ev.data:await ev.data.text();
     let msg;try{msg=JSON.parse(txt)}catch(e){return}
+    if(sock._killed)return;
     if(msg.setupComplete)markReady();
     if(msg.goAway&&running&&ws===sock)gemConnect();
     const sc=msg.serverContent;
@@ -509,6 +533,7 @@ function gemConnect(){
   };
   sock.onerror=()=>{if(!ready)status('Ошибка подключения к Gemini Live (ключ / модель / сеть?)',1)};
   sock.onclose=ev=>{
+    if(sock._killed)return;
     const wasCurrent=ws===sock;
     if(wasCurrent)ws=null;
     if(!running||(!wasCurrent&&ws))return; // an old session we replaced on purpose
@@ -599,7 +624,7 @@ function openSettings(){
   $('kGem').value=cfg.gemKey;$('kOai').value=cfg.oaiKey;$('sEngine').value=cfg.engine;
   $('sAsrModel').value=cfg.engine==='gemini'?cfg.asrGem:cfg.asrOai;$('sChunk').value=cfg.chunk;
   $('sHelper').value=cfg.helper;$('sGemModel').value=cfg.gemModel;$('sOaiModel').value=cfg.oaiModel;
-  $('sNoise').checked=cfg.noise;$('sWake').checked=cfg.wake;
+  $('sNoise').checked=cfg.noise;$('sWake').checked=cfg.wake;$('sEcho').checked=!!cfg.echo;
   $('sVoice').value=cfg.voice;$('sTrModel').value=cfg.trModel;$('sTrVoice').value=cfg.trVoice;
   $('sVol').value=cfg.vol;$('sRate').value=cfg.rate;updRangeLabels();
   $('sMic').value=cfg.mic||'';
@@ -627,7 +652,7 @@ $('setSave').onclick=()=>{
   if(eng==='gemini')cfg.asrGem=$('sAsrModel').value.trim()||'gemini-3.5-transcribe-live';else cfg.asrOai=$('sAsrModel').value.trim()||'gpt-transcribe';
   cfg.chunk=Math.max(3,Math.min(20,+$('sChunk').value||6));
   cfg.helper=$('sHelper').value;cfg.gemModel=$('sGemModel').value.trim()||'gemini-3.5-flash-lite';cfg.oaiModel=$('sOaiModel').value.trim()||'gpt-6-luna';
-  cfg.noise=$('sNoise').checked;cfg.wake=$('sWake').checked;
+  cfg.noise=$('sNoise').checked;cfg.wake=$('sWake').checked;cfg.echo=$('sEcho').checked;
   cfg.voice=$('sVoice').value;cfg.trModel=$('sTrModel').value.trim()||'gemini-4-live-translate';cfg.trVoice=$('sTrVoice').value;
   cfg.vol=+$('sVol').value||1.4;cfg.rate=+$('sRate').value||1.2;cfg.mic=$('sMic').value;
   saveCfg();updVoice();$('setSheet').classList.remove('open');
